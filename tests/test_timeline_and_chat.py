@@ -4,6 +4,7 @@ import copy
 import faulthandler
 import json
 import math
+import os
 import subprocess
 import tempfile
 import time
@@ -533,6 +534,25 @@ class ChatAndProjectTests(unittest.TestCase):
         for old, new in zip(initial[0]["clips"], extended[0]["clips"]):
             self.assertEqual((old["path"], old["start"], old["duration"]),
                              (new["path"], new["start"], new["duration"]))
+
+    def test_welcome_search_scans_all_projects_not_just_recent(self):
+        projects = self.app.projects_dir
+        projects.mkdir(parents=True, exist_ok=True)
+        target = projects / "old_needle.json"
+        target.write_text(json.dumps({"name": "Old Needle", "media_files": []}),
+                          encoding="utf-8")
+        os.utime(target, (1, 1))
+        for index in range(35):
+            path = projects / f"recent_{index:02d}.json"
+            path.write_text(json.dumps({"name": f"Recent {index}", "media_files": []}),
+                            encoding="utf-8")
+        recent = self.app._welcome_project_records(limit=30)
+        all_records = self.app._welcome_project_records(limit=None)
+        self.assertEqual(len(recent), 30)
+        self.assertGreaterEqual(len(all_records), 36)
+        self.assertFalse(self.app._welcome_filter_records(recent, "needle"))
+        found = self.app._welcome_filter_records(all_records, "needle")
+        self.assertEqual([record["name"] for record in found], ["Old Needle"])
 
     def test_auto_audio_plan_is_written_to_project_file(self):
         path = self.directory / "saved_project.json"

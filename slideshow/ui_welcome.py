@@ -46,7 +46,9 @@ class WelcomeMixin:
                            key=lambda path: path.stat().st_mtime, reverse=True)
         except OSError:
             return []
-        for project_path in files[:limit]:
+        if limit is not None:
+            files = files[:limit]
+        for project_path in files:
             try:
                 with open(project_path, "r", encoding="utf-8-sig") as stream:
                     data = json.load(stream)
@@ -99,6 +101,15 @@ class WelcomeMixin:
                 "modified": modified,
             })
         return records
+
+    @staticmethod
+    def _welcome_filter_records(records, query):
+        query = str(query or "").strip().casefold()
+        if not query:
+            return list(records)
+        return [record for record in records
+                if query in str(record.get("name", "")).casefold() or
+                query in Path(record.get("path", "")).stem.casefold()]
 
     def _finish_welcome(self):
         state = getattr(self, "_welcome_state", None)
@@ -470,7 +481,8 @@ class WelcomeMixin:
     def _build_recent_projects(self, parent, records):
         header = tk.Frame(parent, bg=P["background"])
         header.grid(row=1, column=0, sticky="ew", pady=(18, 6))
-        tk.Label(header, text="Πρόσφατα project", bg=P["background"], fg=P["text"],
+        title_var = tk.StringVar(value="Πρόσφατα project")
+        tk.Label(header, textvariable=title_var, bg=P["background"], fg=P["text"],
                  font=("Segoe UI", 13, "bold")).pack(side="left")
         self._welcome_recent_count = tk.StringVar(value=f"{len(records)}")
         tk.Label(header, textvariable=self._welcome_recent_count, bg=P["background"],
@@ -490,6 +502,7 @@ class WelcomeMixin:
         state = self._welcome_state
         state["grid"] = grid
         state["records"] = records
+        state["title_var"] = title_var
         state["search_var"] = search_var
         state["layout_job"] = None
         state["reflow_job"] = None
@@ -509,9 +522,15 @@ class WelcomeMixin:
             if state.get("closed"):
                 return
             query = search_var.get().strip().casefold()
-            visible = [record for record in records
-                       if not query or query in record["name"].casefold() or
-                       query in record["path"].stem.casefold()]
+            source = records
+            if query:
+                all_records = state.get("all_records")
+                if all_records is None:
+                    all_records = self._welcome_project_records(limit=None)
+                    state["all_records"] = all_records
+                source = all_records
+            visible = self._welcome_filter_records(source, query)
+            title_var.set("Αποτελέσματα αναζήτησης" if query else "Πρόσφατα project")
             self._welcome_recent_count.set(str(len(visible)))
             for child in grid.winfo_children():
                 child.destroy()
