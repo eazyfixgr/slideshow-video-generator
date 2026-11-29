@@ -422,19 +422,14 @@ class ChatAndProjectTests(unittest.TestCase):
         self.assertEqual(spans.get("Outer"), 3)
         widget.destroy()
 
-    def test_preview_profiles_reduce_render_size_and_raise_or_lower_fps(self):
-        self.app.settings.update({"resolution": "1080x1920", "preview_profile": "360p"})
+    def test_preview_profiles_offer_full_and_quarter_draft(self):
+        self.app.settings.update({"resolution": "1080x1920", "preview_profile": "draft"})
         width, height, fps = self.app._preview_render_size()
-        self.assertEqual((width, height, fps), (360, 640, 20))
+        self.assertEqual((width, height, fps), (270, 480, 30))
         self.app.settings["preview_profile"] = "full"
         self.assertEqual(self.app._preview_render_size(), (1080, 1920, 30))
-        self.app.settings["preview_profile"] = "720p"
-        width, height, fps = self.app._preview_render_size()
-        self.assertEqual((width, height, fps), (720, 1280, 30))
-        self.app.settings["preview_profile"] = "auto"
-        width, height, fps = self.app._preview_render_size()
-        self.assertLessEqual(max(width, height), 540)
-        self.assertEqual(fps, 30)
+        self.app.settings["preview_profile"] = "old-removed-profile"
+        self.assertEqual(self.app._preview_render_size(), (1080, 1920, 30))
 
     def test_video_editor_can_show_the_whole_source_as_gray(self):
         bounds, keep = self.app._tl_build_state([], 5)

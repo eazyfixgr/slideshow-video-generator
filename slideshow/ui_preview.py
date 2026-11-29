@@ -22,11 +22,8 @@ from .slide_design import render_design_layers
 
 
 PREVIEW_PROFILES = {
-    "auto": ("Αυτόματο (30 fps)", None, 30),
-    "720p": ("Ομαλό 720p (30 fps)", 1280, 30),
-    "540p": ("Γρήγορο 540p (24 fps)", 960, 24),
-    "360p": ("Μέγιστη ταχύτητα 360p (20 fps)", 640, 20),
-    "full": ("Πλήρης ανάλυση (30 fps)", 0, 30),
+    "full": ("?????? ???????", 0, 30),
+    "draft": ("Draft ? 1/4 ???????", None, 30),
 }
 
 
@@ -38,29 +35,18 @@ class PreviewMixin:
             width, height = map(int, self.settings.get("resolution", "1080x1080").split("x"))
         except (TypeError, ValueError):
             width, height = 1080, 1080
-        profile = self.settings.get("preview_profile", "auto")
-        _label, longest, fps = PREVIEW_PROFILES.get(profile, PREVIEW_PROFILES["auto"])
-        if longest == 0:
-            return width, height, fps
-        if longest is None:
-            canvas = getattr(self, "preview_canvas", None)
-            try:
-                cw, ch = canvas.winfo_width(), canvas.winfo_height()
-            except (AttributeError, tk.TclError):
-                cw = ch = 0
-            auto_limit = 540 / max(width, height)
-            if cw > 32 and ch > 32:
-                scale = min(cw / width, ch / height, auto_limit, 1.0)
-            else:
-                scale = min(auto_limit, 1.0)
-            return (max(2, round(width * scale)), max(2, round(height * scale)), fps)
-        scale = min(1.0, float(longest) / max(width, height))
-        return (max(2, round(width * scale)), max(2, round(height * scale)), fps)
+        profile = self.settings.get("preview_profile", "full")
+        if profile not in PREVIEW_PROFILES:
+            profile = "full"
+        _label, _longest, fps = PREVIEW_PROFILES[profile]
+        if profile == "draft":
+            return (max(2, round(width / 4)), max(2, round(height / 4)), fps)
+        return width, height, fps
 
     def _save_preview_profile(self, _event=None):
         label = self.preview_profile_var.get()
         key = next((name for name, values in PREVIEW_PROFILES.items()
-                    if values[0] == label), "auto")
+                    if values[0] == label), "full")
         if self.settings.get("preview_profile") != key:
             self.settings["preview_profile"] = key
             self.save_settings()

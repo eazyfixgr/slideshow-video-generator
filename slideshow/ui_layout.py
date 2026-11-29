@@ -322,9 +322,9 @@ class LayoutMixin(WorkspaceLayoutMixin):
         self.seek_canvas.bind("<Button-1>", self._seek_press)
         self.seek_canvas.bind("<B1-Motion>", self._seek_press)
         profile_labels = [item[0] for item in PREVIEW_PROFILES.values()]
-        current_profile = self.settings.get("preview_profile", "auto")
+        current_profile = self.settings.get("preview_profile", "full")
         current_label = PREVIEW_PROFILES.get(
-            current_profile, PREVIEW_PROFILES["auto"])[0]
+            current_profile, PREVIEW_PROFILES["full"])[0]
         self.preview_profile_var = tk.StringVar(value=current_label)
         profile_combo = ttk.Combobox(transport, textvariable=self.preview_profile_var,
                                      values=profile_labels, state="readonly",
