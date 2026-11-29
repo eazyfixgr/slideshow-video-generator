@@ -421,6 +421,16 @@ class ChatAndProjectTests(unittest.TestCase):
         self.assertEqual(spans.get("Outer"), 3)
         widget.destroy()
 
+    def test_preview_profiles_reduce_render_size_and_raise_or_lower_fps(self):
+        self.app.settings.update({"resolution": "1080x1920", "preview_profile": "360p"})
+        width, height, fps = self.app._preview_render_size()
+        self.assertEqual((width, height, fps), (360, 640, 20))
+        self.app.settings["preview_profile"] = "full"
+        self.assertEqual(self.app._preview_render_size(), (1080, 1920, 30))
+        self.app.settings["preview_profile"] = "720p"
+        width, height, fps = self.app._preview_render_size()
+        self.assertEqual((width, height, fps), (720, 1280, 30))
+
     def test_video_editor_can_show_the_whole_source_as_gray(self):
         bounds, keep = self.app._tl_build_state([], 5)
         self.assertEqual(bounds, [0.0, 5.0])

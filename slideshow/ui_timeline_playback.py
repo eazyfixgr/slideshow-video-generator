@@ -117,7 +117,9 @@ class TimelinePlaybackMixin:
         if position >= total:
             self.stop_timeline_playback()
             return
-        self._preview_play_job = self.root.after(50, self._timeline_tick)
+        _w, _h, fps = self._preview_render_size()
+        self._preview_play_job = self.root.after(max(16, int(1000 / max(1, fps))),
+                                                 self._timeline_tick)
 
     def seek_timeline(self, seconds, render=True):
         if getattr(self, "_voiceover_recording", False):
@@ -155,9 +157,10 @@ class TimelinePlaybackMixin:
             self.root.bind("<Destroy>", lambda event: self._frame_stop.set()
                            if event.widget is self.root else None, add="+")
             threading.Thread(target=self._timeline_frame_worker, daemon=True).start()
+        width, height, _fps = self._preview_render_size()
         self._frame_request = (seconds, copy.deepcopy(layout), copy.deepcopy(self.media_files),
                                getattr(self, "_playback_generation", 0),
-                               tuple(map(int, self.settings["resolution"].split("x"))))
+                               (width, height))
         self._frame_event.set()
 
     def _timeline_frame_worker(self):

@@ -1,20 +1,12 @@
-"""The video Edit dialog: a filmstrip timeline with several cut points.
+"""The video Edit dialog: a full-source filmstrip with kept/gray ranges.
 
-The old Από/Έως sliders are replaced by a timeline. The whole video is shown as
-a filmstrip, every segment between two cut points is either ΚΡΑΤΑ (kept) or
-ΠΕΤΑ (dropped) and clicking the bar toggles it. Splitting at the playhead is
-how a new cut point is added, so "keep the start and the end, drop the middle"
-is two splits and one click.
-
-The drag zones are deliberately one behaviour each:
-  filmstrip + ruler -> move the playhead (scrub)
-  keep/cut bar      -> click a segment to toggle it
-  yellow handles    -> drag a cut point
+Green ranges are encoded; gray ranges stay visible but are skipped. Drag on the
+Κρατάω/Γκρι bar to select a range, then use Διαγραφή επιλογής or Επαναφορά
+επιλογής. The filmstrip/ruler moves the playhead; the preview button plays the
+edited result. Crop and colour controls remain on the same screen.
 """
 
-import copy
 import threading
-import uuid
 from pathlib import Path
 
 import tkinter as tk
@@ -26,12 +18,10 @@ from .ui_color_controls import ColorControls
 from .ui_video_playback import VideoPreviewPlayer
 
 
-MIN_SEG = 0.3      # shortest segment the user may create, in seconds
 TL_W = 1140        # timeline canvas width
 STRIP_H = 81       # filmstrip band height
-BAR_H = 45         # keep/cut bar height
+BAR_H = 45         # kept/gray bar height
 RULER_H = 24       # time ruler height
-HANDLE_W = 13      # clickable width of a cut point
 STRIP_CELLS = 12   # thumbnails sampled across the video
 
 MAIN_W = 630       # crop frame width (was 420)
@@ -126,7 +116,7 @@ class TimelineMixin:
         notebook.pack(fill='both', expand=True, padx=10, pady=(8, 0))
 
         state = {"crop": list(edit["crop"]) if edit.get("crop") else None,
-                 "play": existing[0][0] if existing else 0.0, "seg": 0,
+                 "play": existing[0][0] if existing else 0.0,
                  "selection": None,
                  "drag": None, "job": None, "handle": None,
                  "strip": None, "strip_refs": [], "prev": None,
@@ -136,8 +126,8 @@ class TimelineMixin:
                  "main_max": (MAIN_W, MAIN_H)}
 
         ttk.Label(edit_tab, text="Η γραμμή χρόνου δείχνει όλο το βίντεο. Σύρε πάνω στο filmstrip ή στον "
-                            "χάρακα για να μετακινήσεις τη γραμμή αναπαραγωγής, πάτα «Χωρισμός εδώ» "
-                            "για νέο σημείο κοψίματος. Σύρε πάνω στη μπάρα ΚΡΑΤΑ/ΠΕΤΑ για να "
+                            "χάρακα για να μετακινήσεις τη γραμμή αναπαραγωγής. Σύρε πάνω στη "
+                            "μπάρα ΚΡΑΤΑ/ΠΕΤΑ για να "
                             "επιλέξεις κομμάτι και πάτα Διαγραφή ή Επαναφορά επιλογής. Ό,τι είναι "
                             "γκρι δεν παίζει. Στο καρέ αριστερά κάνεις crop.",
                   foreground="#555", wraplength=1180, justify='left').pack(padx=12, pady=(10, 2), anchor='w')
@@ -239,34 +229,12 @@ class TimelineMixin:
 
         update_audio_btn()
 
-        split_var = tk.BooleanVar(value=False)
-        split_cb = ttk.Checkbutton(edit_tab, variable=split_var,
-                                   text="Ξεχωριστές σκηνές — κάθε κομμάτι γίνεται δικό του slide στη "
-                                        "βιβλιοθήκη, ώστε να το μετακινήσεις ξεχωριστά",
-                                   state='disabled')
-        split_cb.pack(padx=14, pady=(6, 2), anchor='w')
-
         # ---- coordinate helpers ------------------------------------------
         def t2x(t):
             return int(max(0.0, min(1.0, t / duration)) * (TL_W - 1))
 
         def x2t(x):
             return max(0.0, min(duration, x / (TL_W - 1) * duration))
-
-        def nearest_handle(x):
-            best, bd = None, HANDLE_W + 3
-            for i in range(1, len(bounds) - 1):
-                d = abs(t2x(bounds[i]) - x)
-                if d <= bd:
-                    best, bd = i, d
-            return best
-
-        def seg_at(x):
-            t = x2t(x)
-            for k in range(len(keep)):
-                if bounds[k] <= t <= bounds[k + 1]:
-                    return k
-            return max(0, len(keep) - 1)
 
         # ---- timeline rendering ------------------------------------------
         def render_timeline():
@@ -289,11 +257,10 @@ class TimelineMixin:
                 xa, xb = t2x(bounds[k]), t2x(bounds[k + 1])
                 if xb - xa < 2:
                     xb = xa + 2
-                selected = (k == state["seg"])
                 tl.create_rectangle(xa, y0, xb, y1,
                                     fill='#2e9e4f' if ok else '#555a63',
-                                    outline='#ffcc00' if selected else '#111',
-                                    width=2 if selected else 1)
+                                    outline='#111',
+                                    width=1)
                 if xb - xa > 52:
                     tl.create_text((xa + xb) / 2, (y0 + y1) / 2,
                                    text="Κρατάω" if ok else "Γκρι",
@@ -314,11 +281,6 @@ class TimelineMixin:
                 tl.create_text(x + 2, ry + 7, text=self._tl_mmss(t), anchor='nw',
                                fill='#aaa', font=("Calibri", 7))
                 t += step
-
-            for i in range(1, len(bounds) - 1):
-                x = t2x(bounds[i])
-                tl.create_rectangle(x - HANDLE_W / 2, y0 - 5, x + HANDLE_W / 2, y1 + 5,
-                                    fill='#ffcc00', outline='#7a5c00')
 
             px = t2x(state["play"])
             tl.create_line(px, 0, px, y1, fill='#ff3b30', width=2, tags='playhead')
@@ -381,9 +343,6 @@ class TimelineMixin:
                 txt += f"  +{len(kept) - 4} ακόμη"
             info_lbl.config(text=f"Κρατάς {total:.2f}s από {duration:.2f}s — "
                                  f"{len(kept)} κομμάτι(α):  {txt}")
-            split_cb.config(state='normal' if len(kept) > 1 else 'disabled')
-            if len(kept) <= 1:
-                split_var.set(False)
 
         # ---- frame extraction (threaded + debounced) ----------------------
         def refresh_frames(delay=250):
@@ -451,7 +410,6 @@ class TimelineMixin:
             bounds[:] = new_bounds
             keep[:] = new_keep
             state["selection"] = None
-            state["seg"] = max(0, min(state.get("seg", 0), len(keep) - 1))
             render_timeline()
             update_info()
             refresh_frames()
@@ -481,48 +439,12 @@ class TimelineMixin:
             render_timeline()
             update_info()
 
-        def toggle_seg(k):
-            if not (0 <= k < len(keep)):
-                return
-            if keep[k] and sum(keep) <= 1:
-                messagebox.showinfo("Edit", "Πρέπει να κρατήσεις τουλάχιστον ένα κομμάτι.")
-                return
-            keep[k] = not keep[k]
-            update_info()
-
-        def split_here():
-            t = state["play"]
-            hit = None
-            for k in range(len(keep)):
-                if bounds[k] + MIN_SEG <= t <= bounds[k + 1] - MIN_SEG:
-                    hit = k
-                    break
-            if hit is None:
-                messagebox.showinfo("Edit", f"Το σημείο αναπαραγωγής είναι πολύ κοντά σε υπάρχον "
-                                            f"σημείο — χρειάζονται τουλάχιστον {MIN_SEG}s απόσταση.")
-                return
-            bounds.insert(hit + 1, t)
-            keep.insert(hit + 1, keep[hit])
-            state["seg"] = hit + 1
+        def delete_all():
+            bounds[:] = [0.0, duration]
+            keep[:] = [False]
+            state["selection"] = None
             render_timeline()
             update_info()
-            refresh_frames()
-
-        def delete_point():
-            if len(bounds) <= 2:
-                messagebox.showinfo("Edit", "Δεν υπάρχει ενδιάμεσο σημείο κοψίματος να διαγράψεις.")
-                return
-            i = min(range(1, len(bounds) - 1), key=lambda k: abs(bounds[k] - state["play"]))
-            del bounds[i]
-            # The two segments merge; keep the content if either side was kept.
-            keep[i - 1] = keep[i - 1] or keep[i]
-            del keep[i]
-            if not any(keep):
-                keep[0] = True
-            state["seg"] = max(0, min(state["seg"], len(keep) - 1))
-            render_timeline()
-            update_info()
-            refresh_frames()
 
         def clear_crop():
             state["crop"] = None
@@ -538,10 +460,8 @@ class TimelineMixin:
             state["crop"] = None
             state["rotate"] = 0
             state["play"] = 0.0
-            state["seg"] = 0
             bounds[:] = [0.0, duration]
             keep[:] = [True]
-            split_var.set(False)
             color_ui.brightness.set(1.0)
             color_ui.color.set(1.0)
             state["audio"] = None
@@ -589,16 +509,9 @@ class TimelineMixin:
             player.stop()
             play_btn.config(text="▶  Play από εδώ")
             if STRIP_H <= e.y < STRIP_H + BAR_H:
-                h = nearest_handle(e.x)
-                if h is not None:
-                    state["drag"] = ("bound", h)
-                    state["seg"] = h
-                    render_timeline()
-                    return
                 start = x2t(e.x)
                 state["drag"] = ("select", start)
                 state["selection"] = [start, start]
-                state["seg"] = seg_at(e.x)
                 render_timeline()
                 return
             state["drag"] = "play"
@@ -610,13 +523,6 @@ class TimelineMixin:
             if d == "play":
                 state["play"] = x2t(e.x)
                 render_timeline()
-            elif isinstance(d, tuple) and d[0] == "bound":
-                i = d[1]
-                lo = bounds[i - 1] + MIN_SEG
-                hi = max(lo, bounds[i + 1] - MIN_SEG)
-                bounds[i] = max(lo, min(hi, x2t(e.x)))
-                render_timeline()
-                update_info()
             elif isinstance(d, tuple) and d[0] == "select":
                 state["selection"] = [d[1], x2t(e.x)]
                 render_timeline()
@@ -667,19 +573,6 @@ class TimelineMixin:
                 target["segments"] = [[round(s, 3), round(e, 3)] for s, e in kept]
             else:
                 target["segments"] = None
-            if split_var.get() and len(kept) > 1:
-                m_type, m_path = self.media_files[idx][0], self.media_files[idx][1]
-                new_items = []
-                for s, e in kept:
-                    ed = copy.deepcopy(target)
-                    presentation = self.item_presentation(ed)
-                    presentation["scene_id"] = uuid.uuid4().hex
-                    ed["presentation"] = presentation
-                    ed["segments"] = None
-                    ed["trim_start"] = 0.0 if s < 0.005 else round(s, 3)
-                    ed["trim_end"] = None if e >= duration - 0.005 else round(e, 3)
-                    new_items.append((m_type, m_path, ed))
-                self.media_files[idx:idx + 1] = new_items
             self.is_modified = True
             self.update_media_display()
             player.stop()
@@ -687,15 +580,13 @@ class TimelineMixin:
 
         btns = ttk.Frame(edit_tab)
         btns.pack(fill='x', padx=12, pady=(8, 10))
-        ttk.Button(btns, text="✂ Χωρισμός εδώ (νέο σημείο)", command=split_here).pack(side='left', padx=3)
-        ttk.Button(btns, text="Διαγραφή σημείου", command=delete_point).pack(side='left', padx=3)
-        ttk.Button(btns, text="ΚΡΑΤΑ / ΠΕΤΑ", command=lambda: toggle_seg(state["seg"])).pack(side='left', padx=3)
         ttk.Button(btns, text="Διαγραφή επιλογής", command=delete_selection).pack(side='left', padx=3)
         ttk.Button(btns, text="Επαναφορά επιλογής", command=restore_selection).pack(side='left', padx=3)
         ttk.Button(btns, text="Επαναφορά όλου", command=keep_all).pack(side='left', padx=3)
+        ttk.Button(btns, text="Διαγραφή όλου", command=delete_all).pack(side='left', padx=3)
         ttk.Button(btns, text="Καθαρισμός crop", command=clear_crop).pack(side='left', padx=3)
-        ttk.Button(btns, text="↺ Αριστερά", command=lambda: rotate_video(-90)).pack(side='left', padx=3)
-        ttk.Button(btns, text="↻ Δεξιά", command=lambda: rotate_video(90)).pack(side='left', padx=3)
+        ttk.Button(btns, text="Αριστερά", command=lambda: rotate_video(-90)).pack(side='left', padx=3)
+        ttk.Button(btns, text="Δεξιά", command=lambda: rotate_video(90)).pack(side='left', padx=3)
         ttk.Button(btns, text="Επαναφορά", command=reset_all).pack(side='left', padx=3)
         ttk.Button(btns, text="Άκυρο", command=lambda: (player.stop(), dlg.destroy())).pack(side='right', padx=3)
         ttk.Button(btns, text="Εφαρμογή", command=apply_and_close).pack(side='right', padx=3)

@@ -21,14 +21,55 @@ from .deps import (Image, ImageTk, ImageFilter, ImageDraw, ImageFont, ImageEnhan
 from .slide_design import render_design_layers
 
 
+PREVIEW_PROFILES = {
+    "auto": ("Αυτόματο (30 fps)", None, 30),
+    "720p": ("Ομαλό 720p (30 fps)", 1280, 30),
+    "540p": ("Γρήγορο 540p (24 fps)", 960, 24),
+    "360p": ("Μέγιστη ταχύτητα 360p (20 fps)", 640, 20),
+    "full": ("Πλήρης ανάλυση (30 fps)", 0, 30),
+}
+
+
 class PreviewMixin:
     """Rendering and showing the photo/video preview frames."""
+
+    def _preview_render_size(self):
+        try:
+            width, height = map(int, self.settings.get("resolution", "1080x1080").split("x"))
+        except (TypeError, ValueError):
+            width, height = 1080, 1080
+        profile = self.settings.get("preview_profile", "auto")
+        _label, longest, fps = PREVIEW_PROFILES.get(profile, PREVIEW_PROFILES["auto"])
+        if longest == 0:
+            return width, height, fps
+        if longest is None:
+            canvas = getattr(self, "preview_canvas", None)
+            try:
+                cw, ch = canvas.winfo_width(), canvas.winfo_height()
+            except (AttributeError, tk.TclError):
+                cw = ch = 0
+            if cw > 32 and ch > 32:
+                scale = min(cw / width, ch / height, 1.0)
+                return (max(2, round(width * scale)), max(2, round(height * scale)), fps)
+            return width, height, fps
+        scale = min(1.0, float(longest) / max(width, height))
+        return (max(2, round(width * scale)), max(2, round(height * scale)), fps)
+
+    def _save_preview_profile(self, _event=None):
+        label = self.preview_profile_var.get()
+        key = next((name for name, values in PREVIEW_PROFILES.items()
+                    if values[0] == label), "auto")
+        if self.settings.get("preview_profile") != key:
+            self.settings["preview_profile"] = key
+            self.save_settings()
+            self._schedule_preview(100)
 
     def generate_preview(self):
         if not self.media_files:
             messagebox.showinfo("Preview", "Πρόσθεσε πρώτα φωτογραφίες ή βίντεο στο project.")
             return
-        threading.Thread(target=self._preview_task, daemon=True).start()
+        threading.Thread(target=self._preview_task,
+                         args=(self._preview_render_size(),), daemon=True).start()
 
 
     def _schedule_preview(self, delay=700):
@@ -49,13 +90,12 @@ class PreviewMixin:
             self.generate_preview()
 
 
-    def _preview_task(self):
+    def _preview_task(self, render_size=None):
         try:
             if not getattr(self, "media_files", None):
                 self._post_ui(self._clear_preview, self.preview_canvas)
                 return
-            res = self.settings["resolution"].split('x')
-            w, h = int(res[0]), int(res[1])
+            w, h, _fps = render_size or self._preview_render_size()
             selected = sorted(getattr(self, "selected_indices", set()))
             index = selected[0] if selected else 0
             if not (0 <= index < len(self.media_files)):
@@ -67,9 +107,9 @@ class PreviewMixin:
                                      edit, t_start)
             else:
                 self._render_preview(path, "image", w, h, self.preview_canvas, edit)
-        except Exception as e:
-            err = str(e)
-            self._post_ui(messagebox.showerror, "Error", err)
+        except Exception as error:
+            self._post_ui(self._show_app_error, "Σφάλμα προεπισκόπησης",
+                          type(error), error, error.__traceback__)
 
 
     @staticmethod
@@ -154,6 +194,14 @@ class PreviewMixin:
         the text layout is identical for every pan position."""
         edit = edit or {}
         presentation = self._presentation_for(edit)
+        if presentation["template"] == "legacy":
+            try:
+                project_w = int(self.settings.get("resolution", "1080x1080").split("x")[0])
+            except (TypeError, ValueError):
+                project_w = w
+            if project_w > w and presentation.get("font_size"):
+                presentation = {**presentation, "font_size": max(
+                    6, round(float(presentation["font_size"]) * w / project_w))}
         text = self._presentation_text(presentation, m_type)
         if m_type == "image":
             img = Image.open(path)

@@ -725,7 +725,7 @@ class SlideshowApp(MediaEditMixin, RenderMixin, ExportMixin, LibraryMixin, Story
             "last_caption_template": "legacy",
             "last_caption_template_is_global": False,
             "auto_position_videos_is_global": False,
-            "render_live_preview": False,
+            "render_live_preview": False, "preview_profile": "auto",
             "music_folder": str(self._default_music_folder()), "crossfade_duration": 3,
             "trim_silence": True,
             "transition_effect": "fade", "transition_duration": 0.7, "random_transitions": [],

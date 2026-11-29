@@ -8,6 +8,7 @@ from tkinter import ttk
 from .deps import DND_FILES, TKDND_AVAILABLE
 from .ui_workspace_layout import WorkspaceLayoutMixin
 from .slide_design import TEMPLATES, normalize_presentation, normalize_template
+from .ui_preview import PREVIEW_PROFILES
 from .ui_theme import MODERN_PALETTE as P
 from .ui_widgets import (ScrollFrame, aspect_label, flat_button,
                          format_duration, primary_button)
@@ -320,6 +321,16 @@ class LayoutMixin(WorkspaceLayoutMixin):
         self.seek_canvas.bind("<Configure>", lambda _e: self._draw_scene_seek())
         self.seek_canvas.bind("<Button-1>", self._seek_press)
         self.seek_canvas.bind("<B1-Motion>", self._seek_press)
+        profile_labels = [item[0] for item in PREVIEW_PROFILES.values()]
+        current_profile = self.settings.get("preview_profile", "auto")
+        current_label = PREVIEW_PROFILES.get(
+            current_profile, PREVIEW_PROFILES["auto"])[0]
+        self.preview_profile_var = tk.StringVar(value=current_label)
+        profile_combo = ttk.Combobox(transport, textvariable=self.preview_profile_var,
+                                     values=profile_labels, state="readonly",
+                                     width=30)
+        profile_combo.pack(side="right", padx=(4, 8))
+        profile_combo.bind("<<ComboboxSelected>>", self._save_preview_profile)
         self.scene_clock_var = tk.StringVar(value="—")
         tk.Label(transport, textvariable=self.scene_clock_var, bg=P["background"],
                  fg=P["muted"], font=("Segoe UI", 8)).pack(side="right")
