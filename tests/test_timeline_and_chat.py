@@ -430,6 +430,10 @@ class ChatAndProjectTests(unittest.TestCase):
         self.app.settings["preview_profile"] = "720p"
         width, height, fps = self.app._preview_render_size()
         self.assertEqual((width, height, fps), (720, 1280, 30))
+        self.app.settings["preview_profile"] = "auto"
+        width, height, fps = self.app._preview_render_size()
+        self.assertLessEqual(max(width, height), 540)
+        self.assertEqual(fps, 30)
 
     def test_video_editor_can_show_the_whole_source_as_gray(self):
         bounds, keep = self.app._tl_build_state([], 5)
@@ -438,6 +442,22 @@ class ChatAndProjectTests(unittest.TestCase):
         bounds, keep = self.app._tl_build_state([(1, 2), (4, 4.5)], 5)
         self.assertEqual(bounds, [0.0, 1.0, 2.0, 4.0, 4.5, 5.0])
         self.assertEqual(keep, [False, True, False, True, False])
+
+    def test_video_selection_cut_keeps_the_original_tail(self):
+        kept = [(0.0, 14.13)]
+        cut = self.app._tl_cut_keep_ranges(kept, 2.27, 3.84, 14.13)
+        self.assertEqual(len(cut), 2)
+        self.assertAlmostEqual(cut[0][0], 0.0)
+        self.assertAlmostEqual(cut[0][1], 2.27)
+        self.assertAlmostEqual(cut[1][0], 3.84)
+        self.assertAlmostEqual(cut[1][1], 14.13)
+        restored = self.app._tl_restore_keep_ranges(cut, 2.27, 3.84, 14.13)
+        self.assertEqual(len(restored), 1)
+        self.assertAlmostEqual(restored[0][0], 0.0)
+        self.assertAlmostEqual(restored[0][1], 14.13)
+        bounds, flags = self.app._tl_build_state(cut, 14.13)
+        self.assertEqual(flags, [True, False, True])
+        self.assertAlmostEqual(bounds[-1], 14.13)
 
     def test_fit_and_move_photos_stay_fit_and_move_with_auto_position_photos(self):
         source = Image.new("RGB", (320, 180), "#305070")

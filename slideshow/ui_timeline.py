@@ -90,6 +90,18 @@ class TimelineMixin:
         return [(bounds[k], bounds[k + 1]) for k, ok in enumerate(keep) if ok]
 
     @staticmethod
+    def _tl_cut_keep_ranges(kept, start, end, duration):
+        segments = [[s, max(0.0, e - s)] for s, e in kept]
+        return [(s, s + length) for s, length in
+                remove_audio_range(segments, start, end, duration)]
+
+    @staticmethod
+    def _tl_restore_keep_ranges(kept, start, end, duration):
+        segments = [[s, max(0.0, e - s)] for s, e in kept]
+        return [(s, s + length) for s, length in
+                add_audio_range(segments, start, end, duration)]
+
+    @staticmethod
     def _tl_color_edit(color_ui):
         """The brightness/colour part of a video edit, from the live sliders."""
         return {"brightness": color_ui.brightness.get(),
@@ -422,7 +434,7 @@ class TimelineMixin:
             if end - start < .05:
                 return
             kept = self._tl_kept_ranges(bounds, keep)
-            apply_kept_ranges(remove_audio_range(kept, start, end, duration))
+            apply_kept_ranges(self._tl_cut_keep_ranges(kept, start, end, duration))
 
         def restore_selection():
             if not state.get("selection"):
@@ -430,7 +442,7 @@ class TimelineMixin:
                 return
             start, end = sorted(state["selection"])
             kept = self._tl_kept_ranges(bounds, keep)
-            apply_kept_ranges(add_audio_range(kept, start, end, duration))
+            apply_kept_ranges(self._tl_restore_keep_ranges(kept, start, end, duration))
 
         def keep_all():
             bounds[:] = [0.0, duration]

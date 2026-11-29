@@ -48,10 +48,12 @@ class PreviewMixin:
                 cw, ch = canvas.winfo_width(), canvas.winfo_height()
             except (AttributeError, tk.TclError):
                 cw = ch = 0
+            auto_limit = 540 / max(width, height)
             if cw > 32 and ch > 32:
-                scale = min(cw / width, ch / height, 1.0)
-                return (max(2, round(width * scale)), max(2, round(height * scale)), fps)
-            return width, height, fps
+                scale = min(cw / width, ch / height, auto_limit, 1.0)
+            else:
+                scale = min(auto_limit, 1.0)
+            return (max(2, round(width * scale)), max(2, round(height * scale)), fps)
         scale = min(1.0, float(longest) / max(width, height))
         return (max(2, round(width * scale)), max(2, round(height * scale)), fps)
 
@@ -203,8 +205,15 @@ class PreviewMixin:
                 presentation = {**presentation, "font_size": max(
                     6, round(float(presentation["font_size"]) * w / project_w))}
         text = self._presentation_text(presentation, m_type)
+        source_limit = max(w, h)
+
+        def fit_source(image):
+            if max(image.size) > source_limit:
+                image.thumbnail((source_limit, source_limit), Image.Resampling.LANCZOS)
+            return image
+
         if m_type == "image":
-            img = Image.open(path)
+            img = fit_source(Image.open(path))
             img = self._apply_image_edit(img, edit, path, m_type="image")
             if presentation["template"] != "legacy":
                 frame = self._render_design_fitmove_preview(
@@ -228,7 +237,7 @@ class PreviewMixin:
                 raw = self._video_frame_at(path, t_start)
             else:
                 raw = self._video_first_frame(path)
-            first = self._apply_image_edit(raw, edit, m_type="video")
+            first = self._apply_image_edit(fit_source(raw), edit, m_type="video")
             if presentation["template"] != "legacy":
                 frame = self._render_design_fitmove_preview(
                     first, edit, "video", w, h, presentation)

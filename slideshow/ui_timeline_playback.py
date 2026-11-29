@@ -61,7 +61,9 @@ class TimelinePlaybackMixin:
                 self.status.configure(text=str(error))
                 self.play_btn.configure(text="▶")
                 return
-            self.status.configure(text="Προεπισκόπηση timeline")
+            width, height, fps = self._preview_render_size()
+            self.status.configure(
+                text=f"Προεπισκόπηση timeline · {width}×{height} · {fps} fps")
             self._start_timeline_clock(position, audio_path=path)
 
         def worker():
@@ -160,7 +162,7 @@ class TimelinePlaybackMixin:
         width, height, _fps = self._preview_render_size()
         self._frame_request = (seconds, copy.deepcopy(layout), copy.deepcopy(self.media_files),
                                getattr(self, "_playback_generation", 0),
-                               (width, height))
+                               (width, height), bool(getattr(self, "_preview_playing", False)))
         self._frame_event.set()
 
     def _timeline_frame_worker(self):
@@ -173,7 +175,7 @@ class TimelinePlaybackMixin:
             request = self._frame_request
             if not request:
                 continue
-            seconds, layout, media, token, (width, height) = request
+            seconds, layout, media, token, (width, height), fast = request
             if token != cache_token:
                 cache.clear()
                 cache_token = token
@@ -181,6 +183,8 @@ class TimelinePlaybackMixin:
                 active = [item for item in layout if item["start"] <= seconds < item["end"]]
                 if not active:
                     active = [layout[-1]]
+                if fast and len(active) > 1:
+                    active = active[-1:]
                 frames = []
                 for timing in active[-2:]:
                     item = media[timing["index"]]

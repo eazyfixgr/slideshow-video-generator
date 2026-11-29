@@ -20,6 +20,60 @@ from .deps import (Image, ImageTk, ImageOps, ImageFilter, ImageDraw, ImageFont,
                    np, DND_FILES, TkinterDnD, TKDND_AVAILABLE)
 from .slide_design import normalize_presentation
 
+try:
+    import cv2
+except Exception:
+    cv2 = None
+
+
+class _FastVideoFrames:
+    """Persistent low-latency frame reader for timeline previews."""
+
+    def __init__(self, path):
+        self.cap = None
+        self.last_time = None
+        self.lock = threading.Lock()
+        self.failed = cv2 is None
+        if self.failed:
+            return
+        try:
+            self.cap = cv2.VideoCapture(str(path))
+            if not self.cap.isOpened():
+                self.failed = True
+        except Exception:
+            self.failed = True
+
+    def frame_at(self, seconds):
+        if self.failed or self.cap is None:
+            return None
+        target = max(0.0, float(seconds))
+        with self.lock:
+            try:
+                if (self.last_time is None or target < self.last_time or
+                        target - self.last_time > .75):
+                    self.cap.set(cv2.CAP_PROP_POS_MSEC, target * 1000.0)
+                ok, frame = self.cap.read()
+                if not ok:
+                    self.cap.set(cv2.CAP_PROP_POS_MSEC, target * 1000.0)
+                    ok, frame = self.cap.read()
+                if not ok or frame is None:
+                    return None
+                self.last_time = target
+                image = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+                meta_prop = getattr(cv2, "CAP_PROP_ORIENTATION_META", None)
+                rotation = float(self.cap.get(meta_prop) or 0) if meta_prop is not None else 0
+                display_w = float(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+                display_h = float(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+                if (rotation and display_w and display_h and
+                        image.width == round(display_h) and image.height == round(display_w) and
+                        image.width > image.height):
+                    rotate_270 = getattr(Image, "Transpose", Image).ROTATE_270
+                    rotate_90 = getattr(Image, "Transpose", Image).ROTATE_90
+                    image = image.transpose(rotate_270 if rotation > 0 else rotate_90)
+                return image
+            except Exception:
+                return None
+
 
 class MediaEditMixin:
     """Per-media, non-destructive edit data: crop / brightness / colour / trim."""
@@ -491,6 +545,18 @@ class MediaEditMixin:
         return sum(d for _, d in MediaEditMixin.video_keep_segments(edit, full_dur))
 
 
+    def _fast_video_reader(self, path):
+        readers = getattr(self, "_video_frame_readers", None)
+        if readers is None:
+            readers = self._video_frame_readers = {}
+        key = str(path)
+        reader = readers.get(key)
+        if reader is None:
+            reader = _FastVideoFrames(path)
+            readers[key] = reader
+        return None if reader.failed else reader
+
+
     def _video_first_frame(self, path):
         """First frame of a video with its rotation metadata applied.
 
@@ -508,15 +574,19 @@ class MediaEditMixin:
         if key in self._video_frame_cache:
             return self._video_frame_cache[key]
         img = None
-        try:
-            p = subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-ss', '0', '-i', str(path),
-                                '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', '-'],
-                               capture_output=True, timeout=30)
-            if p.returncode == 0 and p.stdout:
-                img = Image.open(io.BytesIO(p.stdout))
-                img.load()
-        except Exception:
-            pass
+        reader = self._fast_video_reader(path)
+        if reader is not None:
+            img = reader.frame_at(0)
+        if img is None:
+            try:
+                p = subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-ss', '0', '-i', str(path),
+                                    '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', '-'],
+                                   capture_output=True, timeout=30)
+                if p.returncode == 0 and p.stdout:
+                    img = Image.open(io.BytesIO(p.stdout))
+                    img.load()
+            except Exception:
+                pass
         if img is None:
             try:
                 # Fallback: moviepy raw frame (rotation ignored, better than nothing).
@@ -535,9 +605,15 @@ class MediaEditMixin:
 
 
     def _video_frame_at(self, path, t):
-        """One frame of a video at time t (seconds), rotation applied, via
-        ffmpeg - so the video editor previews exactly what the export seeks to.
-        Falls back to the cached first frame."""
+        """One frame at t (seconds), rotation applied.
+
+        A persistent OpenCV reader handles rapid timeline playback; ffmpeg is
+        the compatibility fallback, then the cached first frame."""
+        reader = self._fast_video_reader(path)
+        if reader is not None:
+            image = reader.frame_at(t)
+            if image is not None:
+                return image
         try:
             p = subprocess.run(['ffmpeg', '-nostdin', '-v', 'error',
                                 '-ss', f"{max(0.0, float(t)):.3f}", '-i', str(path),
