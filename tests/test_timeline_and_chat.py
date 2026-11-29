@@ -24,10 +24,10 @@ from slideshow.app import SlideshowApp
 from slideshow.audio_engine import analyze_audio, automatic_music, mix_command
 from slideshow.rich_text import parse_markup
 from slideshow.slide_design import normalize_presentation
-from slideshow.timeline_model import (audio_clip, audio_segments, cut_audio_edge,
-                                      new_track, normalize_audio, remove_audio_range,
-                                      scene_timing, set_audio_segments, source_time,
-                                      trim_audio)
+from slideshow.timeline_model import (add_audio_range, audio_clip, audio_segments,
+                                      cut_audio_edge, new_track, normalize_audio,
+                                      remove_audio_range, scene_timing,
+                                      set_audio_segments, source_time, trim_audio)
 from slideshow.ui_storyboard import ORIGIN, AUDIO_TOP, LANE
 from slideshow.ui_audio_tracks import AudioTracksMixin
 from slideshow.voice_recording import input_devices
@@ -75,6 +75,14 @@ class TimelineModelTests(unittest.TestCase):
         ranges = cut_audio_edge(ranges, "end", .5, 12)
         self.assertEqual(ranges, [[2.5, .5], [4, 1], [7, 1.5]])
         self.assertAlmostEqual(sum(length for _start, length in ranges), 3)
+
+    def test_gray_audio_ranges_can_be_restored_and_merged(self):
+        ranges = remove_audio_range([[0, 6]], 2, 4, 6)
+        self.assertEqual(ranges, [[0, 2], [4, 2]])
+        restored = add_audio_range(ranges, 2, 4, 6)
+        self.assertEqual(restored, [[0, 6]])
+        restored = add_audio_range([], 1, 3, 6)
+        self.assertEqual(restored, [[1, 2]])
 
     def test_segmented_audio_normalization_round_trips_and_compacts(self):
         clip = audio_clip("music.wav", 5, 0, offset=0)
@@ -412,6 +420,14 @@ class ChatAndProjectTests(unittest.TestCase):
         self.assertEqual(spans.get("word"), 4)
         self.assertEqual(spans.get("Outer"), 3)
         widget.destroy()
+
+    def test_video_editor_can_show_the_whole_source_as_gray(self):
+        bounds, keep = self.app._tl_build_state([], 5)
+        self.assertEqual(bounds, [0.0, 5.0])
+        self.assertEqual(keep, [False])
+        bounds, keep = self.app._tl_build_state([(1, 2), (4, 4.5)], 5)
+        self.assertEqual(bounds, [0.0, 1.0, 2.0, 4.0, 4.5, 5.0])
+        self.assertEqual(keep, [False, True, False, True, False])
 
     def test_fit_and_move_photos_stay_fit_and_move_with_auto_position_photos(self):
         source = Image.new("RGB", (320, 180), "#305070")

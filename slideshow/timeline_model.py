@@ -29,7 +29,7 @@ def audio_clip(path, duration, start=0.0, **values):
 
 
 def _clean_segments(values, source_duration=None):
-    result = []
+    items = []
     for item in values if isinstance(values, list) else []:
         try:
             start, duration = float(item[0]), float(item[1])
@@ -41,10 +41,12 @@ def _clean_segments(values, source_duration=None):
         duration = max(0.0, duration)
         if source_duration is not None:
             duration = min(duration, max(0.0, float(source_duration) - start))
-        if duration < .01:
-            continue
-        if result and abs(result[-1][0] + result[-1][1] - start) <= .001:
-            result[-1][1] += duration
+        if duration >= .01:
+            items.append((start, duration))
+    result = []
+    for start, duration in sorted(items):
+        if result and start <= result[-1][0] + result[-1][1] + .001:
+            result[-1][1] = max(result[-1][0] + result[-1][1], start + duration) - result[-1][0]
         else:
             result.append([start, duration])
     return result
@@ -86,6 +88,17 @@ def remove_audio_range(segments, start, end, source_duration=None):
         if end < tail:
             result.append([end, tail - end])
     return _clean_segments(result, source_duration)
+
+
+def add_audio_range(segments, start, end, source_duration=None):
+    """Mark a source-time range as kept again and merge touching ranges."""
+    source = _clean_segments(segments, source_duration)
+    start, end = sorted((max(0.0, float(start)), max(0.0, float(end))))
+    if source_duration is not None:
+        end = min(end, float(source_duration))
+    if end - start < .01:
+        return source
+    return _clean_segments(source + [[start, end - start]], source_duration)
 
 
 def cut_audio_edge(segments, edge, seconds, source_duration=None):

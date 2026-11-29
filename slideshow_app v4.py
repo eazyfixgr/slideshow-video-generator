@@ -10,6 +10,7 @@
 ``old/slideshow_app v4 (single file, πριν το σπάσιμο).py``.
 """
 import argparse
+import ctypes
 import json
 import sys
 import queue
@@ -28,7 +29,50 @@ except ImportError:
     TkinterDnD = None
 
 
+def _hide_own_console():
+    """Hide a console created just for this Python process, never a real terminal."""
+    if sys.platform != "win32" or getattr(sys, "frozen", False):
+        return
+    try:
+        kernel = ctypes.windll.kernel32
+        hwnd = kernel.GetConsoleWindow()
+        if not hwnd:
+            return
+        processes = (ctypes.c_uint * 8)()
+        count = kernel.GetConsoleProcessList(processes, 8)
+        if count <= 1:
+            ctypes.windll.user32.ShowWindow(hwnd, 0)
+    except Exception:
+        pass
+
+
+def _startup_error(root, title, error):
+    try:
+        from slideshow.error_ui import format_error_details, show_error
+        details = format_error_details(title, type(error), error, error.__traceback__)
+        show_error(root, title, details, wait=True)
+    except Exception:
+        try:
+            messagebox.showerror("Startup error", f"{type(error).__name__}: {error}")
+        except Exception:
+            pass
+
+
+def _install_error_hooks(app):
+    def post(title, exc_type, exc_value, tb):
+        try:
+            app._post_ui(app._show_app_error, title, exc_type, exc_value, tb)
+        except Exception:
+            pass
+
+    sys.excepthook = lambda exc_type, exc_value, tb: post(
+        "Μη χειρισμένο σφάλμα εφαρμογής", exc_type, exc_value, tb)
+    threading.excepthook = lambda args: post(
+        "Σφάλμα σε εργασία παρασκηνίου", args.exc_type, args.exc_value, args.exc_traceback)
+
+
 def main():
+    _hide_own_console()
     parser = argparse.ArgumentParser(description="Slideshow Video Creator Pro")
     parser.add_argument("--update-ready", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--smoke-test-dir", type=Path, help=argparse.SUPPRESS)
@@ -98,18 +142,19 @@ def main():
             progress.stop()
             splash.destroy()
             root.deiconify()
-            messagebox.showerror("Startup error", f"Δεν μπόρεσα να φορτώσω την εφαρμογή:\n{error}")
+            _startup_error(root, "Αποτυχία φόρτωσης", error)
             root.destroy()
             return
 
         try:
-            status.config(text="Προετοιμασία χώρου εργασίας…")
+            status.config(text="Φορτώνω το περιβάλλον εργασίας…")
             app = app_class(root, show_welcome=False)
+            _install_error_hooks(app)
         except Exception as exc:
             progress.stop()
             splash.destroy()
             root.deiconify()
-            messagebox.showerror("Startup error", f"Δεν μπόρεσα να ξεκινήσω την εφαρμογή:\n{exc}")
+            _startup_error(root, "Αποτυχία εκκίνησης", exc)
             root.destroy()
             return
 

@@ -3,14 +3,19 @@
 import copy
 import json
 import math
+import shutil
+import subprocess
 import threading
+import time
 import uuid
 import tkinter as tk
 from pathlib import Path
 from tkinter import ttk, filedialog, messagebox
 
-from .timeline_model import (audio_clip, audio_segments, cut_audio_edge, empty_audio,
-                             new_track, remove_audio_range, set_audio_segments)
+from .audio_engine import mix_command
+from .timeline_model import (add_audio_range, audio_clip, audio_segments,
+                             cut_audio_edge, empty_audio, new_track,
+                             remove_audio_range, set_audio_segments, source_time)
 
 
 class AudioTracksMixin:
@@ -229,6 +234,9 @@ class AudioTracksMixin:
                              highlightthickness=0)
         waveform.pack(fill="x")
         selection = {"start": None, "end": None}
+        playback = {"process": None, "job": None, "playing": False,
+                    "started": 0.0, "start_at": 0.0, "paused": 0.0,
+                    "path": None, "source": None, "token": 0}
         peaks = info.get("peaks") or [0.0]
 
         def total_working():
@@ -280,6 +288,18 @@ class AudioTracksMixin:
                                  text=f"{source_duration:.1f}s", fill="#94a3b8",
                                  font=("Segoe UI", 8))
             kept_label.set(f"Διατηρημένο: {total_working():.2f} / {source_duration:.2f} δευτ.")
+            draw_playhead()
+
+        def draw_playhead():
+            waveform.delete("edit-playhead")
+            if playback["source"] is None:
+                return
+            width = max(1, waveform.winfo_width() - 1)
+            x = playback["source"] / source_duration * width
+            waveform.create_line(x, 3, x, 129, fill="#ef4444", width=2,
+                                 tags="edit-playhead")
+            waveform.create_polygon(x - 5, 3, x + 5, 3, x, 11,
+                                    fill="#ef4444", tags="edit-playhead")
 
         def source_at(event):
             return max(0.0, min(source_duration,
@@ -307,18 +327,38 @@ class AudioTracksMixin:
             if selection["start"] is None or selection["end"] is None:
                 status.set("Σύρε πρώτα πάνω στο waveform για να επιλέξεις κομμάτι.")
                 return
+            stop_preview(reset=True)
             start, end = sorted((selection["start"], selection["end"]))
-            updated = remove_audio_range(working, start, end, source_duration)
-            if not updated:
-                status.set("Δεν μπορεί να αφαιρεθεί όλο το τραγούδι.")
-                return
-            working[:] = updated
+            working[:] = remove_audio_range(working, start, end, source_duration)
             selection["start"] = selection["end"] = None
             clamp_fades()
             draw_waveform()
-            status.set(f"Αφαιρέθηκαν {end - start:.2f} δευτ. Πάτησε Εφαρμογή για αποθήκευση.")
+            status.set(f"Έγιναν γκρι {end - start:.2f} δευτ. Μπορείς να τα επαναφέρεις με επιλογή.")
+
+        def restore_selection():
+            if selection["start"] is None or selection["end"] is None:
+                status.set("Σύρε πρώτα πάνω στο waveform για να επιλέξεις κομμάτι.")
+                return
+            stop_preview(reset=True)
+            start, end = sorted((selection["start"], selection["end"]))
+            updated = add_audio_range(working, start, end, source_duration)
+            if updated == working:
+                status.set("Η επιλογή είναι ήδη πράσινη.")
+                return
+            working[:] = updated
+            selection["start"] = selection["end"] = None
+            draw_waveform()
+            status.set(f"Επαναφέρθηκαν {end - start:.2f} δευτ. Πάτησε Εφαρμογή για αποθήκευση.")
+
+        def delete_all():
+            stop_preview(reset=True)
+            working[:] = []
+            selection["start"] = selection["end"] = None
+            draw_waveform()
+            status.set("Όλο το τραγούδι είναι γκρι. Επίλεξε κομμάτια και πάτησε Επαναφορά επιλογής.")
 
         def restore_all():
+            stop_preview(reset=True)
             working[:] = [[0.0, source_duration]]
             selection["start"] = selection["end"] = None
             cut_start_var.set("0")
@@ -332,10 +372,158 @@ class AudioTracksMixin:
         waveform.bind("<Configure>", lambda _e: draw_waveform())
         waveform_buttons = ttk.Frame(body)
         waveform_buttons.pack(fill="x", pady=(4, 3))
+        play_btn = ttk.Button(waveform_buttons, text="▶ Play",
+                              command=lambda: toggle_preview())
+        play_btn.pack(side="left", padx=(0, 6))
         ttk.Button(waveform_buttons, text="Διαγραφή επιλογής",
                    command=delete_selection).pack(side="left")
-        ttk.Button(waveform_buttons, text="Επαναφορά όλου του τραγουδιού",
+        ttk.Button(waveform_buttons, text="Επαναφορά επιλογής",
+                   command=restore_selection).pack(side="left", padx=6)
+        ttk.Button(waveform_buttons, text="Όλο γκρι",
+                   command=delete_all).pack(side="left")
+        ttk.Button(waveform_buttons, text="Επαναφορά όλου",
                    command=restore_all).pack(side="left", padx=6)
+
+        def preview_values():
+            try:
+                volume = float(volume_text.get().replace(",", "."))
+                fade_in = max(0.0, float(fade_in_var.get().replace(",", ".")))
+                fade_out = max(0.0, float(fade_out_var.get().replace(",", ".")))
+            except ValueError:
+                return None
+            return max(-60.0, min(20.0, volume)), fade_in, fade_out
+
+        def stop_preview(reset=False):
+            playback["token"] += 1
+            if playback["job"]:
+                try:
+                    dialog.after_cancel(playback["job"])
+                except Exception:
+                    pass
+                playback["job"] = None
+            process = playback["process"]
+            playback["process"] = None
+            if process is not None:
+                try:
+                    process.terminate()
+                except Exception:
+                    pass
+            playback["playing"] = False
+            try:
+                play_btn.configure(text="▶ Play")
+            except tk.TclError:
+                pass
+            if reset:
+                playback["paused"] = 0.0
+                playback["path"] = None
+                playback["source"] = None
+                if waveform.winfo_exists():
+                    draw_playhead()
+
+        def preview_tick():
+            playback["job"] = None
+            if not playback["playing"]:
+                return
+            total = total_working()
+            elapsed = playback["start_at"] + time.monotonic() - playback["started"]
+            if total <= 0 or elapsed >= total:
+                playback["playing"] = False
+                playback["paused"] = 0.0
+                playback["path"] = None
+                playback["source"] = source_duration
+                try:
+                    play_btn.configure(text="▶ Play")
+                    draw_playhead()
+                except tk.TclError:
+                    pass
+                return
+            playback["source"] = source_time(working, elapsed)
+            try:
+                draw_playhead()
+                playback["job"] = dialog.after(50, preview_tick)
+            except tk.TclError:
+                playback["job"] = None
+
+        def start_preview(path, position):
+            ffplay = shutil.which("ffplay")
+            if not ffplay:
+                status.set("Δεν βρέθηκε το ffplay για αναπαραγωγή.")
+                return
+            try:
+                playback["process"] = subprocess.Popen(
+                    [ffplay, "-nodisp", "-autoexit", "-loglevel", "error",
+                     "-ss", f"{max(0.0, position):.3f}", str(path)],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            except OSError as error:
+                status.set(f"Δεν ξεκίνησε η αναπαραγωγή: {error}")
+                return
+            playback["playing"] = True
+            playback["started"] = time.monotonic()
+            playback["start_at"] = max(0.0, position)
+            play_btn.configure(text="⏸ Pause")
+            playback["job"] = dialog.after(50, preview_tick)
+
+        def prepare_preview(position):
+            total = total_working()
+            if total < .05:
+                status.set("Δεν υπάρχει πράσινο κομμάτι για αναπαραγωγή.")
+                return
+            values = preview_values()
+            if values is None:
+                status.set("Έλεγξε την ένταση και τα fade πριν το Play.")
+                return
+            volume, fade_in, fade_out = values
+            playback["token"] += 1
+            token = playback["token"]
+            out = self.temp_dir / "audio_edit_preview" / f"edit-{clip_id}.wav"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            status.set("Προετοιμασία ήχου…")
+            clip = audio_clip(source_clip["path"], total, 0,
+                              segments=copy.deepcopy(working), volume_db=volume,
+                              fade_in=min(fade_in, total),
+                              fade_out=min(fade_out, total))
+            track = new_track("Preview", clips=[clip])
+
+            def worker():
+                try:
+                    run = subprocess.run(mix_command([track], total, out),
+                                         capture_output=True, timeout=90,
+                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                    if run.returncode:
+                        raise RuntimeError(run.stderr.decode(errors="replace")[-300:])
+                    self._post_ui(prepared, token, out, position, None)
+                except Exception as error:
+                    self._post_ui(prepared, token, None, position, str(error))
+
+            def prepared(worker_token, path, at, error):
+                if worker_token != playback["token"] or not dialog.winfo_exists():
+                    return
+                if error or path is None:
+                    status.set(f"Preview: {error}")
+                    return
+                status.set("Αναπαραγωγή. Πάτησε Pause για παύση.")
+                playback["path"] = str(path)
+                playback["paused"] = position
+                start_preview(path, at)
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        def toggle_preview():
+            if playback["playing"]:
+                total = total_working()
+                playback["paused"] = min(total, playback["start_at"] +
+                                         time.monotonic() - playback["started"])
+                if total > 0:
+                    playback["source"] = source_time(working, playback["paused"])
+                stop_preview(reset=False)
+                status.set("Παύση. Πάτησε Play για συνέχεια.")
+                return
+            if playback["path"] and playback["paused"] > 0:
+                start_preview(playback["path"], playback["paused"])
+            else:
+                prepare_preview(0)
+
         ttk.Label(body, textvariable=kept_label).pack(anchor="w")
         ttk.Label(body, text="Τα fade υπολογίζονται πάνω στη διάρκεια μετά τα κοψίματα.",
                   foreground="#64748b").pack(anchor="w", pady=(2, 0))
@@ -392,6 +580,11 @@ class AudioTracksMixin:
         buttons.pack(fill="x", pady=(6, 0))
         ttk.Button(buttons, text="Εφαρμογή", command=apply).pack(side="right")
         ttk.Button(buttons, text="Άκυρο", command=dialog.destroy).pack(side="right", padx=6)
+        def on_dialog_destroy(event):
+            if event.widget is dialog:
+                stop_preview(reset=True)
+
+        dialog.bind("<Destroy>", on_dialog_destroy, add="+")
         dialog.after(60, draw_waveform)
 
     def show_audio_track_properties(self, track_id):

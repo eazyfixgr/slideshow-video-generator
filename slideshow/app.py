@@ -42,6 +42,7 @@ from .ui_ai_text import AITextMixin, DEFAULT_BASE_URL
 from .ui_ai_settings import AISettingsMixin
 from .ui_ai_director import AIDirectorMixin
 from .ui_ai_chat import AIChatMixin
+from .error_ui import format_error_details, show_error
 from .project_io import ProjectIOMixin, PROJECT_SETTING_KEYS
 from .ui_presentation import PresentationMixin
 from .ui_captions import CaptionsMixin
@@ -191,28 +192,40 @@ class SlideshowApp(MediaEditMixin, RenderMixin, ExportMixin, LibraryMixin, Story
             self._crash_log_file = None
 
 
-    def _report_callback_exception(self, exc, val, tb):
-        """Log Tk callback errors instead of dying silently (frozen builds)."""
+    def _show_app_error(self, title, exc_type, exc_value, tb):
+        """Write the report to crash.log and show it with a copy button."""
+        details = format_error_details(title, exc_type, exc_value, tb)
         try:
-            if self._crash_log_file is not None:
-                self._crash_log_file.write("\n--- Tkinter callback error ---\n")
-                traceback.print_exception(exc, val, tb, file=self._crash_log_file)
+            with open(self.app_dir / "crash.log", "a", encoding="utf-8") as report:
+                report.write("\n--- Application error ---\n")
+                report.write(details)
+                report.write("\n")
         except Exception:
             pass
+        try:
+            if self.root.state() == "iconic":
+                self.root.deiconify()
+        except tk.TclError:
+            pass
+        show_error(self.root, title, details)
+
+    def _report_callback_exception(self, exc, val, tb):
+        """Show Tk callback errors instead of dying silently or to a console."""
         try:
             state = self.root.state()
         except tk.TclError:
             state = "normal"
         if state in ("iconic", "withdrawn"):
-            # Show Desktop / minimize can trigger stray callbacks. Keep them in
-            # the crash log instead of opening a modal dialog over a minimized
-            # window, which sometimes leaves Windows unable to restore the app.
+            # Avoid modal dialogs while Windows is minimizing/restoring the app.
             self._pending_callback_error = f"{exc.__name__}: {val}"
+            try:
+                if self._crash_log_file is not None:
+                    self._crash_log_file.write("\n--- Tkinter callback error (minimized) ---\n")
+                    traceback.print_exception(exc, val, tb, file=self._crash_log_file)
+            except Exception:
+                pass
             return
-        try:
-            messagebox.showerror("Error", f"{exc.__name__}: {val}")
-        except Exception:
-            pass
+        self._show_app_error("Σφάλμα κατά τη λειτουργία της εφαρμογής", exc, val, tb)
 
 
     def _post_ui(self, func, *args, **kwargs):
@@ -229,16 +242,9 @@ class SlideshowApp(MediaEditMixin, RenderMixin, ExportMixin, LibraryMixin, Story
                 break
             try:
                 func(*args, **kwargs)
-            except Exception:
-                try:
-                    traceback.print_exc()
-                except Exception:
-                    pass
-                if self._crash_log_file is not None:
-                    try:
-                        traceback.print_exc(file=self._crash_log_file)
-                    except Exception:
-                        pass
+            except Exception as error:
+                self._show_app_error("Σφάλμα κατά την εκτέλεση εργασίας στο παρασκήνιο",
+                                     type(error), error, error.__traceback__)
         try:
             self._ui_pump_job = self.root.after(25, self._pump_ui_queue)
         except tk.TclError:

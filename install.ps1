@@ -328,7 +328,13 @@ try {
     $desktop = [Environment]::GetFolderPath('Desktop')
     $ws = New-Object -ComObject WScript.Shell
     $lnk = $ws.CreateShortcut((Join-Path $desktop 'Slideshow Video Creator.lnk'))
-    $lnk.TargetPath = $RunBat
+    $pythonw = Join-Path $VenvDir 'Scripts\pythonw.exe'
+    if (Test-Path -LiteralPath $pythonw) {
+        $lnk.TargetPath = $pythonw
+        $lnk.Arguments = '"slideshow_app v4.py"'
+    } else {
+        $lnk.TargetPath = $RunBat
+    }
     $lnk.WorkingDirectory = $AppDir
     $lnk.Description = 'Slideshow Video Creator Pro'
     $lnk.Save()
